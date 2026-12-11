@@ -1845,7 +1845,7 @@ bool dimensionsAreConsideredEqual(
 bool paddingIsConsideredEqual(
     EVoxelGridShape gridShape,
     const std::optional<CesiumGltf::Padding>& gltfPadding,
-    const std::optional<Cesium3DTiles::Padding>& tilesetPadding) {
+    const std::optional<CesiumTilesetJson::Padding>& tilesetPadding) {
   if (!gltfPadding && !tilesetPadding) {
     return true;
   }
@@ -1894,8 +1894,8 @@ static void loadVoxels(
     return;
   }
 
-  const Cesium3DTiles::ExtensionContent3dTilesContentVoxels* pTilesetExtension =
-      pVoxelOptions->pTilesetExtension;
+  const CesiumTilesetJson::ExtensionContent3dTilesContentVoxels*
+      pTilesetExtension = pVoxelOptions->pTilesetExtension;
   if (!dimensionsAreConsideredEqual(
           pVoxelOptions->gridShape,
           voxelExtension.dimensions,
@@ -3510,7 +3510,7 @@ ConstructedPrimitiveComponent createPrimitiveComponent(
       auto* pPointMesh =
           NewObject<UCesiumGltfPointsComponent>(pGltf, componentName);
       pPointMesh->usesAdditiveRefinement =
-          tile.getRefine() == Cesium3DTilesSelection::TileRefine::Add;
+          tile.getRefine() == Cesium3DTiles::TileRefine::Add;
       pPointMesh->geometricError = static_cast<float>(tile.getGeometricError());
       pPointMesh->dimensions = loadResult.dimensions;
 
@@ -4289,7 +4289,7 @@ void UCesiumGltfComponent::UpdateFade(float fadePercentage, bool fadingIn) {
   }
 
   int fadeLayerIndex = pCesiumData->LayerNames.Find("DitherFade");
-  if (fadeLayerIndex < 0) {
+  if (fadeLayerIndex == INDEX_NONE) {
     return;
   }
 
@@ -4320,6 +4320,65 @@ void UCesiumGltfComponent::UpdateFade(float fadePercentage, bool fadingIn) {
             EMaterialParameterAssociation::LayerParameter,
             fadeLayerIndex),
         fadingIn ? 0.0f : 1.0f);
+  }
+}
+
+void UCesiumGltfComponent::ApplyStyle(UObject* pBlueprintStyleInstance) {
+  UCesiumMaterialUserData* pCesiumData =
+      BaseMaterial->GetAssetUserData<UCesiumMaterialUserData>();
+  int layerIndex = pCesiumData
+                       ? pCesiumData->LayerNames.Find("FeaturesMetadata")
+                       : INDEX_NONE;
+  if (layerIndex == INDEX_NONE) {
+    return;
+  }
+
+  for (USceneComponent* pSceneComponent : this->GetAttachChildren()) {
+    if (auto* pCesiumPrimitive = Cast<ICesiumPrimitive>(pSceneComponent)) {
+      if (!pCesiumPrimitive ||
+          !IsValid(&pCesiumPrimitive->GetMeshComponent())) {
+        continue;
+      }
+
+      auto* pMaterial = Cast<UMaterialInstanceDynamic>(
+          pCesiumPrimitive->GetMeshComponent().GetMaterial(0));
+      if (!pMaterial) {
+        continue;
+      }
+
+      for (EncodedFeaturesMetadata::EncodedFeatureIdSet& featureIdSet :
+           pCesiumPrimitive->getPrimitiveData().encodedFeatures.featureIdSets) {
+        if (!featureIdSet.styling) {
+          // This feature ID set is not setup for Blueprint styling.
+          continue;
+        }
+
+        EncodedFeaturesMetadata::encodeFeatureStylingGameThreadPart(
+            featureIdSet,
+            this->GetModelMetadata(),
+            pBlueprintStyleInstance);
+
+        FString SafeName =
+            EncodedFeaturesMetadata::createHlslSafeName(featureIdSet.name);
+        pMaterial->SetTextureParameterValueByInfo(
+            FMaterialParameterInfo(
+                FName(
+                    SafeName +
+                    EncodedFeaturesMetadata::MaterialFeatureShowSuffix),
+                EMaterialParameterAssociation::LayerParameter,
+                layerIndex),
+            featureIdSet.styling->pShowTexture->pTexture->getUnrealTexture());
+
+        pMaterial->SetTextureParameterValueByInfo(
+            FMaterialParameterInfo(
+                FName(
+                    SafeName +
+                    EncodedFeaturesMetadata::MaterialFeatureColorSuffix),
+                EMaterialParameterAssociation::LayerParameter,
+                layerIndex),
+            featureIdSet.styling->pColorTexture->pTexture->getUnrealTexture());
+      }
+    }
   }
 }
 

@@ -14,7 +14,7 @@
 #include "GenerateMaterialUtility.h"
 #include "UnrealMetadataConversions.h"
 
-#include <Cesium3DTiles/Statistics.h>
+#include <CesiumTilesetJson/Statistics.h>
 
 #if WITH_EDITOR
 #include "AssetRegistry/AssetData.h"
@@ -176,16 +176,16 @@ void UCesiumFeaturesMetadataComponent::OnFetchMetadata(
     return;
   }
 
-  const Cesium3DTiles::Schema& schema = *pMetadata->schema;
-  const Cesium3DTiles::Statistics& statistics = *pMetadata->statistics;
+  const CesiumTilesetJson::Schema& schema = *pMetadata->schema;
+  const CesiumTilesetJson::Statistics& statistics = *pMetadata->statistics;
 
   for (FCesiumMetadataClassStatisticsDescription& classStatistics :
        this->Description.Statistics) {
     std::string classId = TCHAR_TO_UTF8(*classStatistics.Id);
-    const Cesium3DTiles::Class* pClass = schema.classes.contains(classId)
-                                             ? &schema.classes.at(classId)
-                                             : nullptr;
-    const Cesium3DTiles::ClassStatistics* pClassStatistics =
+    const CesiumTilesetJson::Class* pClass = schema.classes.contains(classId)
+                                                 ? &schema.classes.at(classId)
+                                                 : nullptr;
+    const CesiumTilesetJson::ClassStatistics* pClassStatistics =
         statistics.classes.contains(classId) ? &statistics.classes.at(classId)
                                              : nullptr;
 
@@ -286,7 +286,28 @@ void UCesiumFeaturesMetadataComponent::PostEditChangeChainProperty(
     this->SyncStatistics();
   }
 }
+
+void UCesiumFeaturesMetadataComponent::PostEditUndo() {
+  Super::PostEditUndo();
+
+  this->RefreshStyle();
+}
+
 #endif // WITH_EDITOR
+
+void UCesiumFeaturesMetadataComponent::RefreshStyle() {
+  ACesium3DTileset* pOwner = this->GetOwner<ACesium3DTileset>();
+  if (!pOwner) {
+    return;
+  }
+
+  TArray<UCesiumGltfComponent*> gltfComponents;
+  pOwner->GetComponents<UCesiumGltfComponent>(gltfComponents);
+
+  for (UCesiumGltfComponent* pGltf : gltfComponents) {
+    pGltf->ApplyStyle(this->GetStyleInstance());
+  }
+}
 
 void UCesiumFeaturesMetadataComponent::PostLoad() {
   PRAGMA_DISABLE_DEPRECATION_WARNINGS
@@ -325,18 +346,22 @@ void UCesiumFeaturesMetadataComponent::PostLoad() {
 void UCesiumFeaturesMetadataComponent::recreateStyleInstance() {
   this->_pStyleInstance = nullptr;
 
-  if (!IsValid(this->BlueprintStyleClass)) {
-    return;
+  if (IsValid(this->BlueprintStyleClass)) {
+    // When a new Blueprint Class is created in-place, this check will report
+    // false. However, it will be valid once its Blueprint Editor opens and
+    // compiles. This allows the class to be instantiated now so it will work
+    // when the user implements the interface.
+    if (!this->BlueprintStyleClass->ImplementsInterface(
+            UCesium3DTilesStylingProvider::StaticClass())) {
+      UE_LOG(
+          LogCesium,
+          Warning,
+          TEXT(
+              "BlueprintStyleClass must implement the EvaluateStyle function "
+              "from ICesium3DTilesStylingProvider in order to be used for styling."));
+    }
+    this->_pStyleInstance = NewObject<UObject>(this, this->BlueprintStyleClass);
   }
 
-  if (!this->BlueprintStyleClass->ImplementsInterface(
-          UCesium3DTilesStylingProvider::StaticClass())) {
-    UE_LOG(
-        LogCesium,
-        Warning,
-        TEXT(
-            "BlueprintStyleClass must implement the EvaluateStyle function "
-            "from ICesium3DTilesStylingProvider in order to be used for styling."));
-  }
-  this->_pStyleInstance = NewObject<UObject>(this, this->BlueprintStyleClass);
+  this->RefreshStyle();
 }
